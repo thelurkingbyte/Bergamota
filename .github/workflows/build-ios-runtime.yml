@@ -1,0 +1,113 @@
+name: Build Poco F1 iOS runtime
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout Bergamota
+        uses: actions/checkout@v4
+
+      - name: Checkout Crimson
+        uses: actions/checkout@v4
+        with:
+          repository: ry-diffusion/Crimson
+          ref: chlorophyll
+          path: Crimson
+          submodules: recursive
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          brew install llvm meson bison glslang cmake ninja pkg-config
+
+          curl --proto '=https' --tlsv1.2 -sSf \
+            https://sh.rustup.rs | sh -s -- -y
+
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+          rustup toolchain install 1.98.0
+          rustup component add rust-src --toolchain 1.98.0
+
+          python3 -m venv "$RUNNER_TEMP/ios-venv"
+          "$RUNNER_TEMP/ios-venv/bin/pip" install \
+            meson mako pyyaml
+
+          # Crimson's build script locates llvm-as under /opt/homebrew.
+          LLVM_PREFIX="$(brew --prefix llvm)"
+          sudo mkdir -p /opt/homebrew/opt
+          if [ ! -e /opt/homebrew/opt/llvm-ci ]; then
+            sudo ln -s "$LLVM_PREFIX" /opt/homebrew/opt/llvm-ci
+          fi
+
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build Crimson injection and libdrm
+        shell: bash
+        run: |
+          export BERGAMOTA="$GITHUB_WORKSPACE"
+          mkdir -p research/crimson
+
+          bash Crimson/ios/inject/build.sh \
+            "$GITHUB_WORKSPACE/research/crimson"
+
+      - name: Build Mesa Turnip for Adreno 630
+        shell: bash
+        run: |
+          export BERGAMOTA="$GITHUB_WORKSPACE"
+          export GPU_METAL_WORK="$RUNNER_TEMP/gpu-work"
+          export GPU_EAGL_VENV="$RUNNER_TEMP/ios-venv"
+
+          bash Crimson/ios/turnip/build-turnip.sh \
+            "$GITHUB_WORKSPACE/research/crimson"
+
+      - name: Build Crimson Metal runtime
+        shell: bash
+        run: |
+          export BERGAMOTA="$GITHUB_WORKSPACE"
+
+          bash Crimson/ios/build.sh \
+            "$GITHUB_WORKSPACE/research/crimson"
+
+      - name: Build iOS sensor bridge and utilities
+        shell: bash
+        run: |
+          TOOLS=" " IOS18=1 \
+            bash tools/bergamotanet/build.sh
+
+      - name: Verify expected binaries
+        shell: bash
+        run: |
+          set -e
+
+          ls -lh research/crimson/
+          ls -lh research/bergamotanet/ios18/
+
+          test -f research/crimson/crimson-inject.dylib
+          test -f research/crimson/libdrm.2.dylib
+          test -f research/crimson/libturnip.dylib
+          test -f research/crimson/libcrimson.dylib
+
+          test -f research/bergamotanet/ios18/bergamota-sensorbridge.dylib
+          test -f research/bergamotanet/ios18/sensorpost
+
+      - name: Upload iOS runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: poco-f1-ios18-runtime
+          path: |
+            research/crimson/*.dylib
+            research/bergamotanet/ios18/bergamota-sensorbridge.dylib
+            research/bergamotanet/ios18/sensorpost
+            research/bergamotanet/ios18/bergamotawifijoin
+          if-no-files-found: error
+          retention-days: 14
+
