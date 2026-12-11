@@ -66,20 +66,19 @@ jobs:
           export GPU_METAL_WORK="$RUNNER_TEMP/gpu-work"
           export GPU_EAGL_VENV="$RUNNER_TEMP/ios-venv"
 
-          echo "--- Inspecting build-turnip.sh git/mesa lines ---"
-          grep -n -E 'mesa|git ' Crimson/ios/turnip/build-turnip.sh || true
+          # Determine WORK and MESA_SRC matching build-turnip.sh defaults
+          WORK_DIR="${GPU_METAL_WORK:-$RUNNER_TEMP/gpu-work}"
+          MESA_SRC="${TURNIP_MESA:-$WORK_DIR/mesa-src-26.2.5}"
+          MESA_TAG="mesa-26.2.5"
 
-          # Peel annotated tag mesa-26.2.5 to its commit SHA in any existing git repos
-          while IFS= read -r -d '' git_dir; do
-            repo_dir="$(dirname "$git_dir")"
-            if git -C "$repo_dir" rev-parse -q --verify refs/tags/mesa-26.2.5 >/dev/null 2>&1; then
-              obj_type="$(git -C "$repo_dir" cat-file -t refs/tags/mesa-26.2.5 2>/dev/null || true)"
-              if [ "$obj_type" = "tag" ]; then
-                commit_sha="$(git -C "$repo_dir" rev-parse "refs/tags/mesa-26.2.5^{commit}")"
-                git -C "$repo_dir" tag -f mesa-26.2.5 "$commit_sha"
-              fi
-            fi
-          done < <(find "$GPU_METAL_WORK" "$BERGAMOTA" "$RUNNER_TEMP" -maxdepth 4 -name .git -print0 2>/dev/null || true)
+          mkdir -p "$WORK_DIR"
+          if [ ! -d "$MESA_SRC/.git" ]; then
+            git clone -q --filter=blob:none --no-checkout https://gitlab.freedesktop.org/mesa/mesa.git "$MESA_SRC"
+            git -C "$MESA_SRC" fetch -q origin "refs/tags/${MESA_TAG}:refs/tags/${MESA_TAG}"
+            COMMIT_SHA="$(git -C "$MESA_SRC" rev-parse "refs/tags/${MESA_TAG}^{commit}")"
+            git -C "$MESA_SRC" tag -f "$MESA_TAG" "$COMMIT_SHA"
+            git -C "$MESA_SRC" checkout -q "$COMMIT_SHA"
+          fi
 
           bash Crimson/ios/turnip/build-turnip.sh \
             "$GITHUB_WORKSPACE/research/crimson"
