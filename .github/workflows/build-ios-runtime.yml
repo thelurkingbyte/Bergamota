@@ -66,17 +66,20 @@ jobs:
           export GPU_METAL_WORK="$RUNNER_TEMP/gpu-work"
           export GPU_EAGL_VENV="$RUNNER_TEMP/ios-venv"
 
-          # Resolve annotated tag mesa-26.2.5 to its underlying commit SHA if present
-          # inside any local Mesa git repo under GPU_METAL_WORK or BERGAMOTA.
-          for repo_dir in "$GPU_METAL_WORK"/* "$BERGAMOTA"/*; do
-            if [ -d "$repo_dir/.git" ] && git -C "$repo_dir" rev-parse -q --verify refs/tags/mesa-26.2.5 >/dev/null 2>&1; then
-              commit_sha="$(git -C "$repo_dir" rev-parse "refs/tags/mesa-26.2.5^{commit}")"
-              git -C "$repo_dir" tag -f mesa-26.2.5 "$commit_sha"
-            fi
-          done
+          echo "--- Inspecting build-turnip.sh git/mesa lines ---"
+          grep -n -E 'mesa|git ' Crimson/ios/turnip/build-turnip.sh || true
 
-          # Patch build-turnip.sh in place so relative paths to patches/ remain valid.
-          python3 -c 'import sys, pathlib; p = pathlib.Path(sys.argv[1]); p.write_text(p.read_text(encoding="utf-8").replace("refs/tags/mesa-26.2.5", "refs/tags/mesa-26.2.5^{commit}"), encoding="utf-8")' "Crimson/ios/turnip/build-turnip.sh"
+          # Peel annotated tag mesa-26.2.5 to its commit SHA in any existing git repos
+          while IFS= read -r -d '' git_dir; do
+            repo_dir="$(dirname "$git_dir")"
+            if git -C "$repo_dir" rev-parse -q --verify refs/tags/mesa-26.2.5 >/dev/null 2>&1; then
+              obj_type="$(git -C "$repo_dir" cat-file -t refs/tags/mesa-26.2.5 2>/dev/null || true)"
+              if [ "$obj_type" = "tag" ]; then
+                commit_sha="$(git -C "$repo_dir" rev-parse "refs/tags/mesa-26.2.5^{commit}")"
+                git -C "$repo_dir" tag -f mesa-26.2.5 "$commit_sha"
+              fi
+            fi
+          done < <(find "$GPU_METAL_WORK" "$BERGAMOTA" "$RUNNER_TEMP" -maxdepth 4 -name .git -print0 2>/dev/null || true)
 
           bash Crimson/ios/turnip/build-turnip.sh \
             "$GITHUB_WORKSPACE/research/crimson"
