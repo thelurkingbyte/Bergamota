@@ -77,10 +77,8 @@ jobs:
           EOF
 
           if ! bash -x Crimson/ios/turnip/build-turnip.sh "$GITHUB_WORKSPACE/research/crimson"; then
-            echo "=== ios.cross ==="
-            cat "$GPU_METAL_WORK/mesa-crimson26/ios.cross" 2>/dev/null || true
-            echo "=== meson-log.txt ==="
-            cat "$GPU_METAL_WORK/mesa-crimson26/build-ios/meson-logs/meson-log.txt" 2>/dev/null || true
+            echo "=== TAIL OF meson-log.txt ==="
+            tail -n 120 "$GPU_METAL_WORK/mesa-crimson26/build-ios/meson-logs/meson-log.txt" 2>/dev/null || true
             exit 1
           fi
 
