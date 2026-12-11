@@ -38,7 +38,7 @@ jobs:
 
           python3 -m venv "$RUNNER_TEMP/ios-venv"
           "$RUNNER_TEMP/ios-venv/bin/pip" install \
-            meson mako pyyaml
+            meson mako pyyaml packaging setuptools
 
           # Crimson's build script locates llvm-as under /opt/homebrew.
           LLVM_PREFIX="$(brew --prefix llvm)"
