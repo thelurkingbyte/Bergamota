@@ -70,8 +70,8 @@ workflows:
 
           cross_hook = (
               'mkdir -p /tmp/gpu-work/drm-headers/drm\n'
-              'find /Users/builder/clone /tmp/gpu-work -name "xf86drm*.h" -exec cp {} /tmp/gpu-work/drm-headers/ \; 2>/dev/null || true\n'
-              'find /Users/builder/clone /tmp/gpu-work -name "*.h" -exec cp {} /tmp/gpu-work/drm-headers/drm/ \; 2>/dev/null || true\n'
+              'find /Users/builder/clone /tmp/gpu-work -name "xf86drm*.h" -exec cp {} /tmp/gpu-work/drm-headers/ \\; 2>/dev/null || true\n'
+              'find /Users/builder/clone /tmp/gpu-work -name "*.h" -exec cp {} /tmp/gpu-work/drm-headers/drm/ \\; 2>/dev/null || true\n'
               'if [ ! -f /tmp/gpu-work/drm-headers/xf86drm.h ]; then\n'
               '  cat << \x27DRMEOF\x27 > /tmp/gpu-work/drm-headers/xf86drm.h\n'
               '#ifndef XF86DRM_H\n'
@@ -93,7 +93,7 @@ workflows:
               'cf = Path("ios.cross")\n'
               'if cf.exists():\n'
               '    s = cf.read_text(encoding="utf-8")\n'
-              '    inc_flags = ",'-isystem','/tmp/gpu-work/drm-headers','-isystem','/tmp/gpu-work/drm-headers/drm'"\n'
+              '    inc_flags = ",\x27-isystem\x27,\x27/tmp/gpu-work/drm-headers\x27,\x27-isystem\x27,\x27/tmp/gpu-work/drm-headers/drm\x27"\n'
               '    for key in ("c_args = [", "cpp_args = ["):\n'
               '        if key in s and "/tmp/gpu-work/drm-headers" not in s:\n'
               '            idx = s.index(key)\n'
