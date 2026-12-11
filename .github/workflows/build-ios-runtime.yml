@@ -66,27 +66,15 @@ jobs:
           export GPU_METAL_WORK="$RUNNER_TEMP/gpu-work"
           export GPU_EAGL_VENV="$RUNNER_TEMP/ios-venv"
 
-          # Patch build-turnip.sh in place so it clones via --filter=blob:none,
-          # peels annotated tag mesa-26.2.5 to its commit SHA, and skips re-cloning
-          # if the directory already exists.
-          python3 - <<'PY'
-from pathlib import Path
-
-p = Path("Crimson/ios/turnip/build-turnip.sh")
-text = p.read_text(encoding="utf-8")
-
-old_clone = '[ -d "$MESA" ] || git clone -q --depth 1 --branch "$MESA_TAG" https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"'
-new_clone = '''if [ ! -d "$MESA/.git" ]; then
-  git clone -q --filter=blob:none --no-checkout https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"
-  git -C "$MESA" fetch -q origin "refs/tags/${MESA_TAG}:refs/tags/${MESA_TAG}"
-  _mesa_commit="$(git -C "$MESA" rev-parse "refs/tags/${MESA_TAG}^{commit}")"
-  git -C "$MESA" tag -f "$MESA_TAG" "$_mesa_commit"
-  git -C "$MESA" checkout -q "$_mesa_commit"
-fi'''
-
-assert old_clone in text, "Expected git clone line not found in build-turnip.sh"
-p.write_text(text.replace(old_clone, new_clone, 1), encoding="utf-8")
-PY
+          python3 - << 'EOF'
+          from pathlib import Path
+          p = Path("Crimson/ios/turnip/build-turnip.sh")
+          text = p.read_text(encoding="utf-8")
+          old_clone = '[ -d "$MESA" ] || git clone -q --depth 1 --branch "$MESA_TAG" https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"'
+          new_clone = 'if [ ! -d "$MESA/.git" ]; then\n  git clone -q --filter=blob:none --no-checkout https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"\n  git -C "$MESA" fetch -q origin "refs/tags/${MESA_TAG}:refs/tags/${MESA_TAG}"\n  _c="$(git -C "$MESA" rev-parse "refs/tags/${MESA_TAG}^{commit}")"\n  git -C "$MESA" tag -f "$MESA_TAG" "$_c"\n  git -C "$MESA" checkout -q "$_c"\nfi'
+          assert old_clone in text
+          p.write_text(text.replace(old_clone, new_clone, 1), encoding="utf-8")
+          EOF
 
           bash -x Crimson/ios/turnip/build-turnip.sh \
             "$GITHUB_WORKSPACE/research/crimson"
