@@ -38,7 +38,7 @@ workflows:
           fi
 
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-path
 
       - name: Build Crimson injection and libdrm
         script: |
@@ -53,29 +53,35 @@ workflows:
           from pathlib import Path
           p = Path("Crimson/ios/turnip/build-turnip.sh")
           text = p.read_text(encoding="utf-8")
+
           old_clone = '[ -d "$MESA" ] || git clone -q --depth 1 --branch "$MESA_TAG" https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"'
           new_clone = 'if [ ! -d "$MESA/.git" ]; then\n  git clone -q --filter=blob:none --no-checkout https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"\n  git -C "$MESA" fetch -q origin "refs/tags/${MESA_TAG}:refs/tags/${MESA_TAG}"\n  _c="$(git -C "$MESA" rev-parse "refs/tags/${MESA_TAG}^{commit}")"\n  git -C "$MESA" tag -f "$MESA_TAG" "$_c"\n  git -C "$MESA" checkout -q "$_c"\nfi'
-          assert old_clone in text
-          p.write_text(text.replace(old_clone, new_clone, 1), encoding="utf-8")
-          EOF
+          assert old_clone in text, "old_clone not found"
+          text = text.replace(old_clone, new_clone, 1)
 
-          # Stage xf86drm headers where both -I.../include/drm and -I.../include
-          # find <xf86drm.h> reliably during cross-compilation.
-          python3 - << 'EOF'
+          # Ensure staged libdrm headers (-isystem) are added to ios.cross before meson setup
+          cross_hook = '''mkdir -p /tmp/gpu-work/drm-headers/drm
+          find /Users/builder/clone/gpu/freedreno-bergamota /tmp/gpu-work/mesa-crimson26/drm-ios -name "*.h" -exec cp {} /tmp/gpu-work/drm-headers/drm/ \; 2>/dev/null || true
+          find /Users/builder/clone/gpu/freedreno-bergamota /tmp/gpu-work/mesa-crimson26/drm-ios -name "xf86drm*.h" -exec cp {} /tmp/gpu-work/drm-headers/ \; 2>/dev/null || true
+          python3 - << 'PYEOF'
           from pathlib import Path
-          import shutil
+          cf = Path("ios.cross")
+          if cf.exists():
+              s = cf.read_text(encoding="utf-8")
+              inc_flags = ",'-isystem','/tmp/gpu-work/drm-headers','-isystem','/tmp/gpu-work/drm-headers/drm'"
+              for key in ("c_args = [", "cpp_args = ["):
+                  if key in s and "/tmp/gpu-work/drm-headers" not in s:
+                      idx = s.index(key)
+                      end = s.index("]", idx)
+                      s = s[:end] + inc_flags + s[end:]
+              cf.write_text(s, encoding="utf-8")
+          PYEOF'''
 
-          bg = Path("$BERGAMOTA".replace("$BERGAMOTA", "/Users/builder/clone"))
+          anchor = "meson setup build-ios mesa"
+          assert anchor in text, "meson setup anchor not found"
+          text = text.replace(anchor, cross_hook + "\n" + anchor, 1)
+          p.write_text(text, encoding="utf-8")
           EOF
-
-          DRM_INC_STAGE="/tmp/gpu-work/drm-headers"
-          mkdir -p "$DRM_INC_STAGE/drm"
-          find "$BERGAMOTA/gpu/freedreno-bergamota" "$GPU_METAL_WORK/mesa-crimson26/drm-ios" -name "xf86drm*.h" -exec cp {} "$DRM_INC_STAGE/drm/" \; 2>/dev/null || true
-          find "$BERGAMOTA/gpu/freedreno-bergamota" "$GPU_METAL_WORK/mesa-crimson26/drm-ios" -name "xf86drm*.h" -exec cp {} "$DRM_INC_STAGE/" \; 2>/dev/null || true
-
-          export CPATH="$DRM_INC_STAGE:$DRM_INC_STAGE/drm:${CPATH:-}"
-          export C_INCLUDE_PATH="$DRM_INC_STAGE:$DRM_INC_STAGE/drm:${C_INCLUDE_PATH:-}"
-          export CPLUS_INCLUDE_PATH="$DRM_INC_STAGE:$DRM_INC_STAGE/drm:${CPLUS_INCLUDE_PATH:-}"
 
           if ! bash -x Crimson/ios/turnip/build-turnip.sh "$BERGAMOTA/research/crimson" 2>&1; then
             echo "=== TAIL OF meson-log.txt ==="
