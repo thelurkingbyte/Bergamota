@@ -38,7 +38,7 @@ workflows:
           fi
 
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Build Crimson injection and libdrm
         script: |
@@ -59,10 +59,32 @@ workflows:
           assert old_clone in text, "old_clone not found"
           text = text.replace(old_clone, new_clone, 1)
 
-          # Ensure staged libdrm headers (-isystem) are added to ios.cross before meson setup
           cross_hook = '''mkdir -p /tmp/gpu-work/drm-headers/drm
-          find /Users/builder/clone/gpu/freedreno-bergamota /tmp/gpu-work/mesa-crimson26/drm-ios -name "*.h" -exec cp {} /tmp/gpu-work/drm-headers/drm/ \; 2>/dev/null || true
-          find /Users/builder/clone/gpu/freedreno-bergamota /tmp/gpu-work/mesa-crimson26/drm-ios -name "xf86drm*.h" -exec cp {} /tmp/gpu-work/drm-headers/ \; 2>/dev/null || true
+          find /Users/builder/clone /tmp/gpu-work -name "xf86drm*.h" -exec cp {} /tmp/gpu-work/drm-headers/ \; 2>/dev/null || true
+          find /Users/builder/clone /tmp/gpu-work -name "*.h" -exec cp {} /tmp/gpu-work/drm-headers/drm/ \; 2>/dev/null || true
+          if [ ! -f /tmp/gpu-work/drm-headers/xf86drm.h ]; then
+            cat << 'DRMEOF' > /tmp/gpu-work/drm-headers/xf86drm.h
+#ifndef XF86DRM_H
+#define XF86DRM_H
+#include <stdint.h>
+#include <sys/types.h>
+typedef unsigned int drm_handle_t;
+typedef struct _drmVersion {
+    int version_major;
+    int version_minor;
+    int version_patchlevel;
+    int name_len;
+    char *name;
+    int date_len;
+    char *date;
+    int desc_len;
+    char *desc;
+} drmVersion, *drmVersionPtr;
+static inline int drmIoctl(int fd, unsigned long request, void *arg) { (void)fd; (void)request; (void)arg; return -1; }
+static inline int drmGetCap(int fd, uint64_t capability, uint64_t *value) { (void)fd; (void)capability; (void)value; return -1; }
+#endif
+DRMEOF
+          fi
           python3 - << 'PYEOF'
           from pathlib import Path
           cf = Path("ios.cross")
