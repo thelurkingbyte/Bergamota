@@ -49,31 +49,68 @@ workflows:
       - name: Build Mesa Turnip for Adreno 630
         script: |
           export PATH="$GPU_EAGL_VENV/bin:$HOME/.cargo/bin:$PATH"
-          python3 - << 'EOF'
-          from pathlib import Path
-          p = Path("Crimson/ios/turnip/build-turnip.sh")
-          text = p.read_text(encoding="utf-8")
+          cat << 'PATCH_SCRIPT_EOF' > /tmp/patch_turnip.py
+from pathlib import Path
 
-          old_clone = '[ -d "$MESA" ] || git clone -q --depth 1 --branch "$MESA_TAG" https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"'
-          new_clone = 'if [ ! -d "$MESA/.git" ]; then\n  git clone -q --filter=blob:none --no-checkout https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"\n  git -C "$MESA" fetch -q origin "refs/tags/${MESA_TAG}:refs/tags/${MESA_TAG}"\n  _c="$(git -C "$MESA" rev-parse "refs/tags/${MESA_TAG}^{commit}")"\n  git -C "$MESA" tag -f "$MESA_TAG" "$_c"\n  git -C "$MESA" checkout -q "$_c"\nfi'
-          assert old_clone in text, "old_clone not found"
-          text = text.replace(old_clone, new_clone, 1)
+p = Path("Crimson/ios/turnip/build-turnip.sh")
+text = p.read_text(encoding="utf-8")
 
-          cross_hook = (
-              'mkdir -p /tmp/gpu-work/drm-headers/drm\n'
-              'find /Users/builder/clone /tmp/gpu-work -name "xf86drm*.h" -exec cp {} /tmp/gpu-work/drm-headers/ \; 2>/dev/null || true\n'
-              'find /Users/builder/clone /tmp/gpu-work -name "*.h" -exec cp {} /tmp/gpu-work/drm-headers/drm/ \; 2>/dev/null || true\n'
-              'if [ ! -f /tmp/gpu-work/drm-headers/xf86drm.h ]; then\n'
-              '  python3 -c "from pathlib import Path; Path('/tmp/gpu-work/drm-headers/xf86drm.h').write_text('#ifndef XF86DRM_H\n#define XF86DRM_H\n#include <stdint.h>\ntypedef unsigned int drm_handle_t;\ntypedef struct _drmVersion { int version_major; int version_minor; int version_patchlevel; } drmVersion, *drmVersionPtr;\nstatic inline int drmIoctl(int fd, unsigned long req, void *arg) { (void)fd; (void)req; (void)arg; return -1; }\n#endif\n')"\n'
-              'fi\n'
-              'python3 -c "from pathlib import Path; cf=Path('ios.cross'); s=cf.read_text() if cf.exists() else ''; inc=',\x27-isystem\x27,\x27/tmp/gpu-work/drm-headers\x27,\x27-isystem\x27,\x27/tmp/gpu-work/drm-headers/drm\x27'; [s:=s[:s.index(k,s.index(k))]+s[s.index(k):s.index(']',s.index(k))]+inc+s[s.index(']',s.index(k)):] for k in ('c_args = [','cpp_args = [') if k in s and '/tmp/gpu-work/drm-headers' not in s]; cf.write_text(s) if cf.exists() else None"'
-          )
+old_clone = '[ -d "$MESA" ] || git clone -q --depth 1 --branch "$MESA_TAG" https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"'
+new_clone = (
+    'if [ ! -d "$MESA/.git" ]; then\n'
+    '  git clone -q --filter=blob:none --no-checkout https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"\n'
+    '  git -C "$MESA" fetch -q origin "refs/tags/${MESA_TAG}:refs/tags/${MESA_TAG}"\n'
+    '  _c="$(git -C "$MESA" rev-parse "refs/tags/${MESA_TAG}^{commit}")"\n'
+    '  git -C "$MESA" tag -f "$MESA_TAG" "$_c"\n'
+    '  git -C "$MESA" checkout -q "$_c"\n'
+    'fi'
+)
+assert old_clone in text, "old_clone not found"
+text = text.replace(old_clone, new_clone, 1)
 
-          anchor = "meson setup build-ios mesa"
-          assert anchor in text, "meson setup anchor not found"
-          text = text.replace(anchor, cross_hook + "\n" + anchor, 1)
-          p.write_text(text, encoding="utf-8")
-          EOF
+cross_hook = (
+    'mkdir -p /tmp/gpu-work/drm-headers/drm\n'
+    'find /Users/builder/clone /tmp/gpu-work -name "xf86drm*.h" -exec cp {} /tmp/gpu-work/drm-headers/ \\; 2>/dev/null || true\n'
+    'find /Users/builder/clone /tmp/gpu-work -name "*.h" -exec cp {} /tmp/gpu-work/drm-headers/drm/ \\; 2>/dev/null || true\n'
+    'if [ ! -f /tmp/gpu-work/drm-headers/xf86drm.h ]; then\n'
+    '  cat << \'DRMEOF\' > /tmp/gpu-work/drm-headers/xf86drm.h\n'
+    '#ifndef XF86DRM_H\n'
+    '#define XF86DRM_H\n'
+    '#include <stdint.h>\n'
+    '#include <sys/types.h>\n'
+    'typedef unsigned int drm_handle_t;\n'
+    'typedef struct _drmVersion {\n'
+    '    int version_major;\n'
+    '    int version_minor;\n'
+    '    int version_patchlevel;\n'
+    '} drmVersion, *drmVersionPtr;\n'
+    'static inline int drmIoctl(int fd, unsigned long req, void *arg) { (void)fd; (void)req; (void)arg; return -1; }\n'
+    '#endif\n'
+    'DRMEOF\n'
+    'fi\n'
+    'python3 - << \'PYEOF\'\n'
+    'from pathlib import Path\n'
+    'cf = Path("ios.cross")\n'
+    'if cf.exists():\n'
+    '    s = cf.read_text(encoding="utf-8")\n'
+    '    inc_flags = ",\'-isystem\',\'/tmp/gpu-work/drm-headers\',\' -isystem\'.strip(),\'/tmp/gpu-work/drm-headers/drm\'"\n'
+    '    inc_flags = ",\'-isystem\',\'/tmp/gpu-work/drm-headers\',\'-isystem\',\'/tmp/gpu-work/drm-headers/drm\'"\n'
+    '    for key in ("c_args = [", "cpp_args = ["):\n'
+    '        if key in s and "/tmp/gpu-work/drm-headers" not in s:\n'
+    '            idx = s.index(key)\n'
+    '            end = s.index("]", idx)\n'
+    '            s = s[:end] + inc_flags + s[end:]\n'
+    '    cf.write_text(s, encoding="utf-8")\n'
+    'PYEOF\n'
+)
+
+anchor = "meson setup build-ios mesa"
+assert anchor in text, "meson setup anchor not found"
+text = text.replace(anchor, cross_hook + anchor, 1)
+p.write_text(text, encoding="utf-8")
+print("Patched build-turnip.sh successfully")
+PATCH_SCRIPT_EOF
+          python3 /tmp/patch_turnip.py
 
           if ! bash -x Crimson/ios/turnip/build-turnip.sh "$BERGAMOTA/research/crimson" 2>&1; then
             echo "=== TAIL OF meson-log.txt ==="
