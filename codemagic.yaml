@@ -27,6 +27,13 @@ workflows:
           python3 -m venv "$GPU_EAGL_VENV"
           "$GPU_EAGL_VENV/bin/pip" install meson mako pyyaml packaging setuptools
 
+          # Ensure python3.13 resolves cleanly inside the venv bin directory
+          # (which precedes pyenv shims in PATH) so Meson never hits pyenv's
+          # broken python3.13 shim.
+          if [ ! -e "$GPU_EAGL_VENV/bin/python3.13" ]; then
+            ln -s "$GPU_EAGL_VENV/bin/python3" "$GPU_EAGL_VENV/bin/python3.13"
+          fi
+
           LLVM_PREFIX="$(brew --prefix llvm)"
           sudo mkdir -p /opt/homebrew/opt
           if [ ! -e /opt/homebrew/opt/llvm-ci ]; then
@@ -38,13 +45,13 @@ workflows:
 
       - name: Build Crimson injection and libdrm
         script: |
-          export PATH="$HOME/.cargo/bin:$PATH"
+          export PATH="$GPU_EAGL_VENV/bin:$HOME/.cargo/bin:$PATH"
           mkdir -p research/crimson
           bash Crimson/ios/inject/build.sh "$BERGAMOTA/research/crimson"
 
       - name: Build Mesa Turnip for Adreno 630
         script: |
-          export PATH="$HOME/.cargo/bin:$PATH"
+          export PATH="$GPU_EAGL_VENV/bin:$HOME/.cargo/bin:$PATH"
           python3 - << 'EOF'
           from pathlib import Path
           p = Path("Crimson/ios/turnip/build-turnip.sh")
@@ -63,11 +70,12 @@ workflows:
 
       - name: Build Crimson Metal runtime
         script: |
-          export PATH="$HOME/.cargo/bin:$PATH"
+          export PATH="$GPU_EAGL_VENV/bin:$HOME/.cargo/bin:$PATH"
           bash Crimson/ios/build.sh "$BERGAMOTA/research/crimson"
 
       - name: Build iOS sensor bridge and utilities
         script: |
+          export PATH="$GPU_EAGL_VENV/bin:$HOME/.cargo/bin:$PATH"
           TOOLS=" " IOS18=1 bash tools/bergamotanet/build.sh
 
       - name: Verify expected binaries
