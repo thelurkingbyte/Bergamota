@@ -27,9 +27,6 @@ workflows:
           python3 -m venv "$GPU_EAGL_VENV"
           "$GPU_EAGL_VENV/bin/pip" install meson mako pyyaml packaging setuptools
 
-          # Ensure python3.13 resolves cleanly inside the venv bin directory
-          # (which precedes pyenv shims in PATH) so Meson never hits pyenv's
-          # broken python3.13 shim.
           if [ ! -e "$GPU_EAGL_VENV/bin/python3.13" ]; then
             ln -s "$GPU_EAGL_VENV/bin/python3" "$GPU_EAGL_VENV/bin/python3.13"
           fi
@@ -61,6 +58,24 @@ workflows:
           assert old_clone in text
           p.write_text(text.replace(old_clone, new_clone, 1), encoding="utf-8")
           EOF
+
+          # Stage xf86drm headers where both -I.../include/drm and -I.../include
+          # find <xf86drm.h> reliably during cross-compilation.
+          python3 - << 'EOF'
+          from pathlib import Path
+          import shutil
+
+          bg = Path("$BERGAMOTA".replace("$BERGAMOTA", "/Users/builder/clone"))
+          EOF
+
+          DRM_INC_STAGE="/tmp/gpu-work/drm-headers"
+          mkdir -p "$DRM_INC_STAGE/drm"
+          find "$BERGAMOTA/gpu/freedreno-bergamota" "$GPU_METAL_WORK/mesa-crimson26/drm-ios" -name "xf86drm*.h" -exec cp {} "$DRM_INC_STAGE/drm/" \; 2>/dev/null || true
+          find "$BERGAMOTA/gpu/freedreno-bergamota" "$GPU_METAL_WORK/mesa-crimson26/drm-ios" -name "xf86drm*.h" -exec cp {} "$DRM_INC_STAGE/" \; 2>/dev/null || true
+
+          export CPATH="$DRM_INC_STAGE:$DRM_INC_STAGE/drm:${CPATH:-}"
+          export C_INCLUDE_PATH="$DRM_INC_STAGE:$DRM_INC_STAGE/drm:${C_INCLUDE_PATH:-}"
+          export CPLUS_INCLUDE_PATH="$DRM_INC_STAGE:$DRM_INC_STAGE/drm:${CPLUS_INCLUDE_PATH:-}"
 
           if ! bash -x Crimson/ios/turnip/build-turnip.sh "$BERGAMOTA/research/crimson" 2>&1; then
             echo "=== TAIL OF meson-log.txt ==="
