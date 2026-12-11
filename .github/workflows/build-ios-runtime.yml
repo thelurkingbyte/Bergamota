@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: read
+  artifacts: write
 
 jobs:
   build:
@@ -66,7 +67,35 @@ jobs:
           export GPU_METAL_WORK="$RUNNER_TEMP/gpu-work"
           export GPU_EAGL_VENV="$RUNNER_TEMP/ios-venv"
 
-          bash Crimson/ios/turnip/build-turnip.sh \
+          # Resolve annotated tag mesa-26.2.5 to its underlying commit SHA if present
+          # inside any local Mesa git repo under GPU_METAL_WORK or BERGAMOTA.
+          for repo_dir in "$GPU_METAL_WORK"/* "$BERGAMOTA"/*; do
+            if [ -d "$repo_dir/.git" ] && git -C "$repo_dir" rev-parse -q --verify refs/tags/mesa-26.2.5 >/dev/null 2>&1; then
+              commit_sha="$(git -C "$repo_dir" rev-parse "refs/tags/mesa-26.2.5^{commit}")"
+              git -C "$repo_dir" tag -f mesa-26.2.5 "$commit_sha"
+            fi
+          done
+
+          # If build-turnip.sh passes refs/tags/mesa-26.2.5 directly to a git command
+          # that expects a commitish, peel non-commit tag refs in the script copy.
+          cp Crimson/ios/turnip/build-turnip.sh "$RUNNER_TEMP/build-turnip.sh"
+          python3 - <<'EOF'
+from pathlib import Path
+
+script_path = Path("$RUNNER_TEMP/build-turnip.sh")
+EOF
+          python3 - "$RUNNER_TEMP/build-turnip.sh" <<'EOF'
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+text = p.read_text(encoding="utf-8")
+# Peel explicit refs/tags/mesa-26.2.5 or mesa-26.2.5 when passed as a git ref
+text = text.replace("refs/tags/mesa-26.2.5", "refs/tags/mesa-26.2.5^{commit}")
+p.write_text(text, encoding="utf-8")
+EOF
+
+          bash "$RUNNER_TEMP/build-turnip.sh" \
             "$GITHUB_WORKSPACE/research/crimson"
 
       - name: Build Crimson Metal runtime
@@ -110,4 +139,3 @@ jobs:
             research/bergamotanet/ios18/bergamotawifijoin
           if-no-files-found: error
           retention-days: 14
-
