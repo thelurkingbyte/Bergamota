@@ -76,8 +76,13 @@ jobs:
           p.write_text(text.replace(old_clone, new_clone, 1), encoding="utf-8")
           EOF
 
-          bash -x Crimson/ios/turnip/build-turnip.sh \
-            "$GITHUB_WORKSPACE/research/crimson"
+          if ! bash -x Crimson/ios/turnip/build-turnip.sh "$GITHUB_WORKSPACE/research/crimson"; then
+            echo "=== ios.cross ==="
+            cat "$GPU_METAL_WORK/mesa-crimson26/ios.cross" 2>/dev/null || true
+            echo "=== meson-log.txt ==="
+            cat "$GPU_METAL_WORK/mesa-crimson26/build-ios/meson-logs/meson-log.txt" 2>/dev/null || true
+            exit 1
+          fi
 
       - name: Build Crimson Metal runtime
         shell: bash
