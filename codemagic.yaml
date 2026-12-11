@@ -12,7 +12,7 @@ workflows:
     scripts:
       - name: Checkout Crimson
         script: |
-          git clone --recursive --branch chlorophyll             https://github.com/ry-diffusion/Crimson.git Crimson
+          git clone --recursive --branch chlorophyll https://github.com/ry-diffusion/Crimson.git Crimson
 
       - name: Install build dependencies
         script: |
@@ -59,45 +59,15 @@ workflows:
           assert old_clone in text, "old_clone not found"
           text = text.replace(old_clone, new_clone, 1)
 
-          cross_hook = '''mkdir -p /tmp/gpu-work/drm-headers/drm
-          find /Users/builder/clone /tmp/gpu-work -name "xf86drm*.h" -exec cp {} /tmp/gpu-work/drm-headers/ \; 2>/dev/null || true
-          find /Users/builder/clone /tmp/gpu-work -name "*.h" -exec cp {} /tmp/gpu-work/drm-headers/drm/ \; 2>/dev/null || true
-          if [ ! -f /tmp/gpu-work/drm-headers/xf86drm.h ]; then
-            cat << 'DRMEOF' > /tmp/gpu-work/drm-headers/xf86drm.h
-#ifndef XF86DRM_H
-#define XF86DRM_H
-#include <stdint.h>
-#include <sys/types.h>
-typedef unsigned int drm_handle_t;
-typedef struct _drmVersion {
-    int version_major;
-    int version_minor;
-    int version_patchlevel;
-    int name_len;
-    char *name;
-    int date_len;
-    char *date;
-    int desc_len;
-    char *desc;
-} drmVersion, *drmVersionPtr;
-static inline int drmIoctl(int fd, unsigned long request, void *arg) { (void)fd; (void)request; (void)arg; return -1; }
-static inline int drmGetCap(int fd, uint64_t capability, uint64_t *value) { (void)fd; (void)capability; (void)value; return -1; }
-#endif
-DRMEOF
-          fi
-          python3 - << 'PYEOF'
-          from pathlib import Path
-          cf = Path("ios.cross")
-          if cf.exists():
-              s = cf.read_text(encoding="utf-8")
-              inc_flags = ",'-isystem','/tmp/gpu-work/drm-headers','-isystem','/tmp/gpu-work/drm-headers/drm'"
-              for key in ("c_args = [", "cpp_args = ["):
-                  if key in s and "/tmp/gpu-work/drm-headers" not in s:
-                      idx = s.index(key)
-                      end = s.index("]", idx)
-                      s = s[:end] + inc_flags + s[end:]
-              cf.write_text(s, encoding="utf-8")
-          PYEOF'''
+          cross_hook = (
+              'mkdir -p /tmp/gpu-work/drm-headers/drm\n'
+              'find /Users/builder/clone /tmp/gpu-work -name "xf86drm*.h" -exec cp {} /tmp/gpu-work/drm-headers/ \; 2>/dev/null || true\n'
+              'find /Users/builder/clone /tmp/gpu-work -name "*.h" -exec cp {} /tmp/gpu-work/drm-headers/drm/ \; 2>/dev/null || true\n'
+              'if [ ! -f /tmp/gpu-work/drm-headers/xf86drm.h ]; then\n'
+              '  python3 -c "from pathlib import Path; Path('/tmp/gpu-work/drm-headers/xf86drm.h').write_text('#ifndef XF86DRM_H\n#define XF86DRM_H\n#include <stdint.h>\ntypedef unsigned int drm_handle_t;\ntypedef struct _drmVersion { int version_major; int version_minor; int version_patchlevel; } drmVersion, *drmVersionPtr;\nstatic inline int drmIoctl(int fd, unsigned long req, void *arg) { (void)fd; (void)req; (void)arg; return -1; }\n#endif\n')"\n'
+              'fi\n'
+              'python3 -c "from pathlib import Path; cf=Path('ios.cross'); s=cf.read_text() if cf.exists() else ''; inc=',\x27-isystem\x27,\x27/tmp/gpu-work/drm-headers\x27,\x27-isystem\x27,\x27/tmp/gpu-work/drm-headers/drm\x27'; [s:=s[:s.index(k,s.index(k))]+s[s.index(k):s.index(']',s.index(k))]+inc+s[s.index(']',s.index(k)):] for k in ('c_args = [','cpp_args = [') if k in s and '/tmp/gpu-work/drm-headers' not in s]; cf.write_text(s) if cf.exists() else None"'
+          )
 
           anchor = "meson setup build-ios mesa"
           assert anchor in text, "meson setup anchor not found"
