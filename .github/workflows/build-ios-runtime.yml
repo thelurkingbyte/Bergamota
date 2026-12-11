@@ -66,21 +66,29 @@ jobs:
           export GPU_METAL_WORK="$RUNNER_TEMP/gpu-work"
           export GPU_EAGL_VENV="$RUNNER_TEMP/ios-venv"
 
-          # Determine WORK and MESA_SRC matching build-turnip.sh defaults
-          WORK_DIR="${GPU_METAL_WORK:-$RUNNER_TEMP/gpu-work}"
-          MESA_SRC="${TURNIP_MESA:-$WORK_DIR/mesa-src-26.2.5}"
-          MESA_TAG="mesa-26.2.5"
+          # Patch build-turnip.sh in place so it clones via --filter=blob:none,
+          # peels annotated tag mesa-26.2.5 to its commit SHA, and skips re-cloning
+          # if the directory already exists.
+          python3 - <<'PY'
+from pathlib import Path
 
-          mkdir -p "$WORK_DIR"
-          if [ ! -d "$MESA_SRC/.git" ]; then
-            git clone -q --filter=blob:none --no-checkout https://gitlab.freedesktop.org/mesa/mesa.git "$MESA_SRC"
-            git -C "$MESA_SRC" fetch -q origin "refs/tags/${MESA_TAG}:refs/tags/${MESA_TAG}"
-            COMMIT_SHA="$(git -C "$MESA_SRC" rev-parse "refs/tags/${MESA_TAG}^{commit}")"
-            git -C "$MESA_SRC" tag -f "$MESA_TAG" "$COMMIT_SHA"
-            git -C "$MESA_SRC" checkout -q "$COMMIT_SHA"
-          fi
+p = Path("Crimson/ios/turnip/build-turnip.sh")
+text = p.read_text(encoding="utf-8")
 
-          bash Crimson/ios/turnip/build-turnip.sh \
+old_clone = '[ -d "$MESA" ] || git clone -q --depth 1 --branch "$MESA_TAG" https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"'
+new_clone = '''if [ ! -d "$MESA/.git" ]; then
+  git clone -q --filter=blob:none --no-checkout https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"
+  git -C "$MESA" fetch -q origin "refs/tags/${MESA_TAG}:refs/tags/${MESA_TAG}"
+  _mesa_commit="$(git -C "$MESA" rev-parse "refs/tags/${MESA_TAG}^{commit}")"
+  git -C "$MESA" tag -f "$MESA_TAG" "$_mesa_commit"
+  git -C "$MESA" checkout -q "$_mesa_commit"
+fi'''
+
+assert old_clone in text, "Expected git clone line not found in build-turnip.sh"
+p.write_text(text.replace(old_clone, new_clone, 1), encoding="utf-8")
+PY
+
+          bash -x Crimson/ios/turnip/build-turnip.sh \
             "$GITHUB_WORKSPACE/research/crimson"
 
       - name: Build Crimson Metal runtime
