@@ -1,115 +1,321 @@
 workflows:
-  build-ios-runtime:
-    name: Build Poco F1 iOS runtime
-    max_build_duration: 120
+  poco-f1-ios18-runtime:
+    name: Poco F1 - iOS 18 Runtime (Crimson + Bergamota)
     instance_type: mac_mini_m2
+    max_build_duration: 120
+
     environment:
       xcode: 16.4
-      vars:
-        BERGAMOTA: $CM_BUILD_DIR
-        GPU_METAL_WORK: /tmp/gpu-work
-        GPU_EAGL_VENV: /tmp/ios-venv
+
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: develop
+          include: true
+          source: true
+
     scripts:
-      - name: Checkout Crimson
+      - name: Verify checkout
         script: |
-          git clone --recursive --branch chlorophyll https://github.com/ry-diffusion/Crimson.git Crimson
+          set -euo pipefail
+
+          echo "Build directory: $CM_BUILD_DIR"
+          echo "Current branch:"
+          git branch --show-current
+
+          echo "Latest commit:"
+          git log -1 --oneline
+
+          test -f tools/bergamotanet/build.sh
+          test -f tools/renegade/pacstrip.py
+          test -d gpu/freedreno-bergamota
 
       - name: Install build dependencies
         script: |
-          brew install llvm meson bison glslang cmake ninja pkg-config
+          set -euo pipefail
 
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          brew update
+
+          brew install \
+            llvm \
+            meson \
+            bison \
+            glslang \
+            cmake \
+            ninja \
+            pkg-config \
+            python@3.13
+
+          echo "Homebrew dependencies:"
+          brew list --versions llvm meson bison glslang cmake ninja pkg-config python@3.13
+
+      - name: Install Rust 1.98.0
+        script: |
+          set -euo pipefail
+
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --default-toolchain none
+          fi
+
           export PATH="$HOME/.cargo/bin:$PATH"
 
-          rustup toolchain install 1.98.0
-          rustup component add rust-src --toolchain 1.98.0
+          rustup toolchain install 1.98.0 \
+            --component rust-src
 
-          python3 -m venv "$GPU_EAGL_VENV"
-          "$GPU_EAGL_VENV/bin/pip" install meson mako pyyaml packaging setuptools
+          rustup default 1.98.0
 
-          if [ ! -e "$GPU_EAGL_VENV/bin/python3.13" ]; then
-            ln -s "$GPU_EAGL_VENV/bin/python3" "$GPU_EAGL_VENV/bin/python3.13"
+          rustc --version
+          cargo --version
+
+      - name: Prepare Python build environment
+        script: |
+          set -euo pipefail
+
+          PYTHON="$(brew --prefix python@3.13)/bin/python3.13"
+
+          "$PYTHON" --version
+
+          "$PYTHON" -m venv "$CM_BUILD_DIR/.gpu-eagl-venv"
+
+          source "$CM_BUILD_DIR/.gpu-eagl-venv/bin/activate"
+
+          python -m pip install --upgrade pip setuptools wheel
+
+          python -m pip install \
+            meson \
+            mako \
+            pyyaml \
+            packaging
+
+          python -m pip check
+
+          python - <<'PY'
+          import mesonbuild
+          import mako
+          import yaml
+          import packaging
+
+          print("Python build dependencies verified.")
+          PY
+
+      - name: Checkout Crimson
+        script: |
+          set -euo pipefail
+
+          if [ -d Crimson/.git ]; then
+            rm -rf Crimson
           fi
 
-          LLVM_PREFIX="$(brew --prefix llvm)"
-          sudo mkdir -p /opt/homebrew/opt
-          if [ ! -e /opt/homebrew/opt/llvm-ci ]; then
-            sudo ln -s "$LLVM_PREFIX" /opt/homebrew/opt/llvm-ci
+          git clone \
+            --depth 1 \
+            --branch chlorophyll \
+            https://github.com/ry-diffusion/Crimson.git \
+            Crimson
+
+          echo "Crimson revision:"
+          git -C Crimson log -1 --oneline
+
+      - name: Prepare GPU build environment
+        script: |
+          set -euo pipefail
+
+          export PATH="$HOME/.cargo/bin:$(brew --prefix llvm)/bin:$(brew --prefix bison)/bin:$PATH"
+
+          GPU_METAL_WORK="$CM_BUILD_DIR/.gpu-metal-work"
+
+          mkdir -p "$GPU_METAL_WORK"
+
+          # Mesa source used by the Turnip build.
+          if [ ! -d "$GPU_METAL_WORK/mesa-src-26.2.5/.git" ]; then
+            rm -rf "$GPU_METAL_WORK/mesa-src-26.2.5"
+
+            git clone \
+              --depth 1 \
+              --branch mesa-26.2.5 \
+              https://gitlab.freedesktop.org/mesa/mesa.git \
+              "$GPU_METAL_WORK/mesa-src-26.2.5"
           fi
 
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          # libdrm headers used by the iOS Turnip cross-build.
+          if [ ! -d "$GPU_METAL_WORK/libdrm-src/.git" ]; then
+            rm -rf "$GPU_METAL_WORK/libdrm-src"
+
+            git clone \
+              --depth 1 \
+              --branch libdrm-2.4.124 \
+              https://gitlab.freedesktop.org/mesa/drm.git \
+              "$GPU_METAL_WORK/libdrm-src"
+          fi
+
+          echo "GPU source directories:"
+          ls -ld \
+            "$GPU_METAL_WORK/mesa-src-26.2.5" \
+            "$GPU_METAL_WORK/libdrm-src"
 
       - name: Build Crimson injection and libdrm
         script: |
-          export PATH="$GPU_EAGL_VENV/bin:$HOME/.cargo/bin:$PATH"
-          mkdir -p research/crimson
-          bash Crimson/ios/inject/build.sh "$BERGAMOTA/research/crimson"
+          set -euo pipefail
 
-      - name: Build Mesa Turnip for Adreno 630
+          export PATH="$HOME/.cargo/bin:$(brew --prefix llvm)/bin:$(brew --prefix bison)/bin:$PATH"
+
+          export BERGAMOTA="$CM_BUILD_DIR"
+
+          OUT="$CM_BUILD_DIR/research/crimson"
+
+          mkdir -p "$OUT"
+
+          bash Crimson/ios/inject/build.sh "$OUT"
+
+          test -s "$OUT/crimson-inject.dylib"
+          test -s "$OUT/libdrm.2.dylib"
+
+      - name: Build Mesa Turnip
         script: |
-          export PATH="$GPU_EAGL_VENV/bin:$HOME/.cargo/bin:$PATH"
-          python3 - << 'PATCH_SCRIPT_EOF'
+          set -euo pipefail
+
+          export PATH="$HOME/.cargo/bin:$(brew --prefix llvm)/bin:$(brew --prefix bison)/bin:$PATH"
+
+          export BERGAMOTA="$CM_BUILD_DIR"
+          export GPU_METAL_WORK="$CM_BUILD_DIR/.gpu-metal-work"
+          export GPU_EAGL_VENV="$CM_BUILD_DIR/.gpu-eagl-venv"
+          export GPU_EAGL_LIBDRM="$GPU_METAL_WORK/libdrm-src"
+          export TURNIP_MESA="$GPU_METAL_WORK/mesa-src-26.2.5"
+
+          OUT="$CM_BUILD_DIR/research/crimson"
+
+          mkdir -p "$OUT"
+
+          # Codemagic's isolated build environment does not need a shared
+          # local Git object store. Use an ordinary clone instead.
+          python3 - <<'PY'
           from pathlib import Path
 
-          p = Path("Crimson/ios/turnip/build-turnip.sh")
-          text = p.read_text(encoding="utf-8")
+          script = Path("Crimson/ios/turnip/build-turnip.sh")
+          source = script.read_text()
 
-          old_clone = '[ -d "$MESA" ] || git clone -q --depth 1 --branch "$MESA_TAG" https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"'
-          new_clone = (
-              'if [ ! -d "$MESA/.git" ]; then\n'
-              '  git clone -q --filter=blob:none --no-checkout https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"\n'
-              '  git -C "$MESA" fetch -q origin "refs/tags/${MESA_TAG}:refs/tags/${MESA_TAG}"\n'
-              '  _c="$(git -C "$MESA" rev-parse "refs/tags/${MESA_TAG}^{commit}")"\n'
-              '  git -C "$MESA" tag -f "$MESA_TAG" "$_c"\n'
-              '  git -C "$MESA" checkout -q "$_c"\n'
-              'fi'
-          )
-          assert old_clone in text, "old_clone not found"
-          text = text.replace(old_clone, new_clone, 1)
+          old = 'git clone -q --shared "$MESA" mesa'
+          new = 'git clone -q "$MESA" mesa'
 
-          p.write_text(text, encoding="utf-8")
-          print("Patched build-turnip.sh successfully")
-          PATCH_SCRIPT_EOF
+          if old in source:
+              source = source.replace(old, new, 1)
+              script.write_text(source)
+              print("Replaced fragile Mesa --shared clone.")
+          elif new in source:
+              print("Mesa clone already uses an ordinary clone.")
+          else:
+              raise SystemExit(
+                  "Could not locate the expected Mesa clone command; "
+                  "refusing to patch an unexpected script."
+              )
+          PY
 
-          # Mesa compiles against real libdrm headers; the stand-in only supplies the ABI.
-          export GPU_EAGL_LIBDRM="$GPU_METAL_WORK/libdrm-src"
-          if [ ! -d "$GPU_EAGL_LIBDRM/.git" ]; then
-            git clone -q https://gitlab.freedesktop.org/mesa/drm.git "$GPU_EAGL_LIBDRM"
-            git -C "$GPU_EAGL_LIBDRM" checkout -q 38ec7dbd4df3141441afafe5ac62dfc9df36a77e
-          fi
-          test -f "$GPU_EAGL_LIBDRM/xf86drm.h"
+          bash Crimson/ios/turnip/build-turnip.sh "$OUT"
 
-          if ! bash -x Crimson/ios/turnip/build-turnip.sh "$BERGAMOTA/research/crimson" 2>&1; then
-            echo "=== TAIL OF meson-log.txt ==="
-            tail -n 120 "$GPU_METAL_WORK/mesa-crimson26/build-ios/meson-logs/meson-log.txt" 2>/dev/null || true
-            exit 1
-          fi
+          test -s "$OUT/libturnip.dylib"
 
       - name: Build Crimson Metal runtime
         script: |
-          export PATH="$GPU_EAGL_VENV/bin:$HOME/.cargo/bin:$PATH"
-          bash Crimson/ios/build.sh "$BERGAMOTA/research/crimson"
+          set -euo pipefail
 
-      - name: Build iOS sensor bridge and utilities
-        script: |
-          export PATH="$GPU_EAGL_VENV/bin:$HOME/.cargo/bin:$PATH"
-          TOOLS=" " IOS18=1 bash tools/bergamotanet/build.sh
+          export PATH="$HOME/.cargo/bin:$(brew --prefix llvm)/bin:$(brew --prefix bison)/bin:$PATH"
 
-      - name: Verify expected binaries
+          export BERGAMOTA="$CM_BUILD_DIR"
+
+          OUT="$CM_BUILD_DIR/research/crimson"
+
+          mkdir -p "$OUT"
+
+          bash Crimson/ios/build.sh "$OUT"
+
+          test -s "$OUT/libcrimson.dylib"
+
+      - name: Build Bergamota iOS 18 utilities, networking and sensors
         script: |
-          set -e
-          ls -lh research/crimson/
-          ls -lh research/bergamotanet/ios18/
-          test -f research/crimson/crimson-inject.dylib
-          test -f research/crimson/libdrm.2.dylib
-          test -f research/crimson/libturnip.dylib
-          test -f research/crimson/libcrimson.dylib
-          test -f research/bergamotanet/ios18/bergamota-sensorbridge.dylib
-          test -f research/bergamotanet/ios18/sensorpost
+          set -euo pipefail
+
+          export PATH="$CM_BUILD_DIR/.gpu-eagl-venv/bin:$HOME/.cargo/bin:$(brew --prefix llvm)/bin:$(brew --prefix bison)/bin:$PATH"
+
+          # Build the required default-loop utilities explicitly.
+          # This avoids the Bluetooth utilities while retaining the
+          # complete IOS18-specific build section.
+          TOOLS="bergamotanetcfg bergamotareboot" \
+          IOS18=1 \
+          bash tools/bergamotanet/build.sh
+
+      - name: Verify all build outputs
+        script: |
+          set -euo pipefail
+
+          REQUIRED_FILES=(
+            "research/crimson/crimson-inject.dylib"
+            "research/crimson/libdrm.2.dylib"
+            "research/crimson/libturnip.dylib"
+            "research/crimson/libcrimson.dylib"
+
+            "research/bergamotanet/bergamotanetcfg"
+            "research/bergamotanet/bergamotareboot"
+            "research/bergamotanet/bergamotauicache"
+
+            "research/bergamotanet/ios18/bergamotametrics"
+            "research/bergamotanet/ios18/bergamotaprefs"
+            "research/bergamotanet/ios18/bergamotadur"
+            "research/bergamotanet/ios18/bergamotauicache"
+
+            "research/bergamotanet/ios18/bergamota-sensorbridge.dylib"
+            "research/bergamotanet/ios18/sensorpost"
+            "research/bergamotanet/ios18/bergamotawifijoin"
+          )
+
+          FAILED=0
+
+          for FILE in "${REQUIRED_FILES[@]}"; do
+            if [ -s "$FILE" ]; then
+              echo "[OK] $FILE"
+            else
+              echo "[MISSING] $FILE"
+              FAILED=1
+            fi
+          done
+
+          if [ "$FAILED" -ne 0 ]; then
+            echo "One or more required build outputs are missing."
+            exit 1
+          fi
+
+          echo
+          echo "All required build outputs verified."
+
+          echo
+          echo "Crimson binaries:"
+          file research/crimson/*.dylib
+
+          echo
+          echo "Bergamota binaries:"
+          find research/bergamotanet -type f -maxdepth 3 -print | sort
+
+      - name: Print build summary
+        script: |
+          set -euo pipefail
+
+          echo "=========================================="
+          echo "      BERGAMOTA BUILD SUMMARY"
+          echo "=========================================="
+
+          echo
+          echo "Crimson:"
+          du -h research/crimson/*
+
+          echo
+          echo "Bergamota:"
+          find research/bergamotanet -type f -exec ls -lh {} \;
+
+          echo
+          echo "=========================================="
+          echo "Build output collection complete."
+          echo "=========================================="
 
     artifacts:
-      - research/crimson/*.dylib
-      - research/bergamotanet/ios18/bergamota-sensorbridge.dylib
-      - research/bergamotanet/ios18/sensorpost
-      - research/bergamotanet/ios18/bergamotawifijoin
+      - research/crimson/**/*
+      - research/bergamotanet/**/*
